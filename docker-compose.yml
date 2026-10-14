@@ -1,0 +1,7 @@
+services:
+  test:
+    build: .
+    command: ["python", "-m", "pytest", "-q"]
+  demo:
+    build: .
+    command: ["sh", "examples/demo.sh"]

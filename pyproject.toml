@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "verified-git-upload-queue"
+version = "0.1.0"
+description = "Explicit-completion Git upload queue: frozen, scanned snapshots and remote-SHA-verified delivery."
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "lUbY" }]
+requires-python = ">=3.11"
+dependencies = []
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: POSIX :: Linux",
+  "Topic :: Software Development :: Version Control :: Git",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.scripts]
+verified-upload-queue = "verified_upload_queue.engine:main"
+
+[tool.setuptools]
+packages = ["verified_upload_queue"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

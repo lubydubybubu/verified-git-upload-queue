@@ -1,0 +1,25 @@
+{
+  "example-api": {
+    "adapter": "local",
+    "repo": "/srv/projects/example-api",
+    "root": "/srv/projects/example-api",
+    "github": "example-org/example-api",
+    "remote": "https://github.com/example-org/example-api.git",
+    "files": ["README.md", "app/main.py", "app/routes.py", "pyproject.toml"],
+    "additions": ["app/routes.py"],
+    "reviewed_hashes": {
+      "app/main.py": ["0000000000000000000000000000000000000000000000000000000000000000"]
+    }
+  },
+  "example-web": {
+    "adapter": "remote",
+    "repo": "/srv/mirrors/example-web",
+    "root": "/var/www/example-web",
+    "github": "example-org/example-web",
+    "remote": "https://github.com/example-org/example-web.git",
+    "collector": ["ssh", "-o", "BatchMode=yes", "web.example.internal", "python3", "-"],
+    "files": ["server.js", "public/index.html", "package.json"],
+    "additions": [],
+    "reviewed_hashes": {}
+  }
+}
