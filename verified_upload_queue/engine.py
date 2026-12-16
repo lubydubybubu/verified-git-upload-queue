@@ -284,13 +284,17 @@ class Queue:
         return {'project': r['project'], 'job': job, 'status': r['status'],
                 'sha': r.get('candidate') or (r['base'] if r['status'] == 'nochange' else None)}
 
-    def claimed_project(self, job):
-        """Unverified hint from a corrupt record, used only to hold more work back."""
+    def verified_owner(self, job):
+        """Project of a corrupt record, only when provable: its frozen fields must hash to the job ID and its
+        registry_hash must equal the current registry's, so the current registry gives its true remote."""
         try:
-            project = json.loads(read(self.state / job, 'record.json')).get('project')
+            r = json.loads(read(self.state / job, 'record.json'))
+            frozen = {k: r[k] for k in ('project', 'registry_hash', 'base', 'source_head', 'hashes', 'message')}
+            if digest(encoded(frozen)) != job or r['registry_hash'] != digest(self.registry.read_bytes()):
+                return None
         except Exception:
             return None
-        return project if isinstance(project, str) else None
+        return r['project'] if isinstance(r['project'], str) else None
 
     def remote_of(self, project):
         """Remote a project's jobs push to under the current registry, or None if it cannot be determined."""
@@ -310,7 +314,7 @@ class Queue:
             try:
                 items.append(self._summary(p.name, self.record(p.name)))
             except Exception as error:
-                items.append({'project': self.claimed_project(p.name), 'job': p.name, 'status': 'corrupt',
+                items.append({'project': self.verified_owner(p.name), 'job': p.name, 'status': 'corrupt',
                               'sha': None, 'error': error.code if isinstance(error, Stop) else 'record-unreadable'})
         return items
 
@@ -501,8 +505,8 @@ class Queue:
         with self.lock():
             items = self.status()
             corrupt = [item for item in items if item['status'] == 'corrupt']
-            # Order per remote must hold even when a record is unreadable. A corrupt record holds every job
-            # on the remote its claimed project maps to; if that cannot be determined, it holds every job.
+            # Order per remote must hold even when a record is untrusted. A corrupt record holds every job on the
+            # remote of its provable owner (verified_owner); if the owner is not provable, it holds every job.
             held = {self.remote_of(item['project']) for item in corrupt}
             hold_all = None in held
             items = [item for item in items if item['status'] != 'corrupt']
@@ -592,7 +596,7 @@ class Queue:
                     # ahead. Accept only if exactly one verified delivery explains that gap.
                     matches = []
                     for item in self.status():
-                        if item['project'] == project and item['status'] == 'corrupt':
+                        if item['status'] == 'corrupt' and item['project'] in (project, None):
                             raise Stop(item['error'])  # Delivery evidence for this project is unprovable.
                         if item['project'] == project and item['status'] == 'delivered' and item['sha'] == base:
                             previous = self.record(item['job'])

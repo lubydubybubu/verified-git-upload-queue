@@ -173,7 +173,7 @@ gitleaks 검사를 실행합니다.
 - `remote` adapter 스냅샷은 원본 호스트에서 파일 간 원자적이지 않습니다. 편집이 끝난 뒤 완료하세요.
 - `flock`은 이 도구의 인스턴스끼리만 조율합니다.
 - 알림은 최대 1회: 기록과 출력 사이에 죽으면 그 알림은 유실됩니다. `status`와 `receipt.json`이 근거입니다.
-- `record.json`을 읽을 수 없거나 checksum이 맞지 않는 작업은 `status`에 `corrupt`로 표시됩니다. `work`는 그 작업과, 그 기록이 주장하는 프로젝트와 같은 원격으로 올라가는 작업을 모두 보류하고(소유 프로젝트나 원격을 알 수 없으면 모든 작업을 보류) 나머지 원격의 작업만 처리한 뒤 `record-corrupt <작업 ID 앞부분>` fault로 nonzero exit합니다. 손상된 기록은 자동으로 고치거나 지우지 않습니다.
+- `record.json`을 읽을 수 없거나 checksum이 맞지 않는 작업은 `status`에 `corrupt`로 표시됩니다. `work`는 그 작업과, 소유 프로젝트가 증명되면(불변 필드 해시가 작업 ID와 같고 registry_hash가 현재 registry와 같을 때) 그 원격으로 올라가는 작업을 모두 보류하고, 증명되지 않으면 모든 작업을 보류한 채 나머지 원격의 작업만 처리한 뒤 `record-corrupt <작업 ID 앞부분>` fault로 nonzero exit합니다. 손상된 기록은 자동으로 고치거나 지우지 않습니다.
 - 오래된 작업·스냅샷·객체는 자동 정리하지 않습니다.
 - GitHub 전용 검사(`gh api`, owner 허용 목록). 다른 forge는 adapter가 필요합니다.
 

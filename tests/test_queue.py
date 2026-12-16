@@ -523,6 +523,45 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(self.engine.record(shared)['status'], 'queued')
         self.assertEqual(self.engine.record(job)['status'], 'delivered')
 
+    def test_corrupt_record_renamed_to_other_valid_project_holds_every_job(self):
+        # Reviewer reproduction: only the first job's project is renamed p -> o; the stale checksum fails.
+        other, bare = self.add_second_project()
+        (self.source / 'a.py').write_text('x = 2\n')
+        first = self.engine.complete('p', 'first')
+        path = self.root / 'state' / first / 'record.json'
+        r = json.loads(path.read_text())
+        r['project'] = 'o'
+        path.write_text(json.dumps(r))
+        (self.source / 'a.py').write_text('x = 3\n')
+        second = self.engine.complete('p', 'second')
+        (other / 'b.py').write_text('y = 2\n')
+        job = self.engine.complete('o', 'verified other')
+        before, other_before = self.head(), self.git(bare, 'rev-parse', 'main')
+        for _ in range(2):
+            with self.assertRaises(q.Stop):
+                self.engine.work()
+        self.assertEqual(self.head(), before)
+        self.assertEqual(self.git(bare, 'rev-parse', 'main'), other_before)
+        self.assertEqual(self.engine.record(second)['status'], 'queued')
+        self.assertEqual(self.engine.record(job)['status'], 'queued')
+        self.assertIsNone({i['job']: i for i in self.engine.status()}[first]['project'])
+
+    def test_corrupt_record_owner_unprovable_after_registry_change_holds_every_job(self):
+        other, bare = self.add_second_project()
+        (self.source / 'a.py').write_text('x = 2\n')
+        first = self.engine.complete('p', 'first')
+        path = self.root / 'state' / first / 'record.json'
+        r = json.loads(path.read_text())
+        r['attempts'] = -99
+        path.write_text(json.dumps(r))
+        self.config['o']['reviewed_hashes'] = {'b.py': []}  # Registry bytes change; old registry_hash no longer current.
+        self.save_config()
+        (other / 'b.py').write_text('y = 2\n')
+        job = self.engine.complete('o', 'verified other')
+        with self.assertRaises(q.Stop):
+            self.engine.work()
+        self.assertEqual(self.engine.record(job)['status'], 'queued')
+
     def test_cli_silent_normal_and_deduplicated_redacted_fault(self):
         import contextlib
         import io
