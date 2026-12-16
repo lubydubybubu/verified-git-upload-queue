@@ -419,6 +419,66 @@ class QueueTests(unittest.TestCase):
         with self.assertRaises(Exception):
             self.engine.record(job)
 
+    def add_second_project(self):
+        other = self.root / 'other'
+        other.mkdir()
+        bare = self.root / 'other.git'
+        self.git(other, 'init', '-b', 'main')
+        self.git(other, 'config', 'user.name', 'Test')
+        self.git(other, 'config', 'user.email', 'test@localhost')
+        (other / 'b.py').write_text('y = 1\n')
+        self.git(other, 'add', '.')
+        self.git(other, 'commit', '-m', 'initial')
+        self.git(self.root, 'clone', '--bare', str(other), str(bare))
+        self.git(other, 'remote', 'add', 'origin', str(bare))
+        self.config['o'] = {'repo': str(other), 'root': str(other), 'adapter': 'local', 'remote': str(bare),
+            'github': 'example-org/other', 'files': ['b.py'], 'additions': [], 'reviewed_hashes': {}}
+        self.save_config()
+        return other, bare
+
+    def test_corrupt_record_does_not_block_other_projects(self):
+        import contextlib
+        import io
+        other, bare = self.add_second_project()
+        broken = self.engine.complete('p', 'verified nochange')
+        self.engine.work()
+        (self.root / 'state' / broken / 'record.json').write_text('{not json')
+        (other / 'b.py').write_text('y = 2\n')
+        job = self.engine.complete('o', 'verified other')
+        status = {item['job']: item for item in self.engine.status()}
+        self.assertEqual(status[broken]['status'], 'corrupt')
+        self.assertEqual(status[job]['status'], 'queued')
+        out = io.StringIO()
+        self.engine.clock = lambda: 1790816400  # fixed daytime KST
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(q.main(['work'], factory=lambda: self.engine), 1)
+            self.assertEqual(q.main(['work'], factory=lambda: self.engine), 1)
+        self.assertEqual(self.engine.record(job)['status'], 'delivered')
+        self.assertEqual(self.git(bare, 'rev-list', '--count', 'main'), '2')
+        self.assertEqual(out.getvalue(), 'Git queue: stopped (record-corrupt ' + broken[:12] + ')\n')
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(q.main(['status'], factory=lambda: self.engine), 0)
+
+    def test_corrupt_record_holds_its_claimed_project(self):
+        other, bare = self.add_second_project()
+        (self.source / 'a.py').write_text('x = 2\n')
+        first = self.engine.complete('p', 'first')
+        path = self.root / 'state' / first / 'record.json'
+        r = json.loads(path.read_text())
+        r['attempts'] = -99
+        path.write_text(json.dumps(r))
+        (self.source / 'a.py').write_text('x = 3\n')
+        second = self.engine.complete('p', 'second')
+        (other / 'b.py').write_text('y = 2\n')
+        job = self.engine.complete('o', 'verified other')
+        before = self.head()
+        for _ in range(2):
+            with self.assertRaises(q.Stop):
+                self.engine.work()
+        self.assertEqual(self.head(), before)
+        self.assertEqual(self.engine.record(second)['status'], 'queued')
+        self.assertEqual(self.engine.record(job)['status'], 'delivered')
+
     def test_cli_silent_normal_and_deduplicated_redacted_fault(self):
         import contextlib
         import io

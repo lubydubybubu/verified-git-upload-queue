@@ -208,6 +208,9 @@ symlinks and traversal, and alert deferral. CI runs them on Python 3.11 and 3.12
 - `flock` coordinates instances of this tool only, not editors or other Git clients.
 - At-most-once alerts: a crash between persisting and printing loses that alert; `status` and the
   per-job `receipt.json` are the source of truth.
+- A job whose `record.json` is unreadable or fails its checksum is listed as `corrupt` by `status`. `work`
+  skips it (and jobs of the project it claims), keeps serving other projects, and exits nonzero with a
+  `record-corrupt <job prefix>` fault. Corrupt records are never repaired or deleted automatically.
 - Old jobs, snapshots and object stores are not garbage-collected.
 - GitHub-specific checks (`gh api`, owner allowlist) — other forges would need an adapter.
 

@@ -284,9 +284,26 @@ class Queue:
         return {'project': r['project'], 'job': job, 'status': r['status'],
                 'sha': r.get('candidate') or (r['base'] if r['status'] == 'nochange' else None)}
 
+    def claimed_project(self, job):
+        """Unverified hint from a corrupt record, used only to hold more work back."""
+        try:
+            project = json.loads(read(self.state / job, 'record.json')).get('project')
+        except Exception:
+            return None
+        return project if isinstance(project, str) else None
+
     def status(self):
-        return [self._summary(p.name, self.record(p.name))
-                for p in sorted(self.state.iterdir()) if JOB_ID.fullmatch(p.name)]
+        """One unreadable record must not hide or block every other job: it is reported as 'corrupt'."""
+        items = []
+        for p in sorted(self.state.iterdir()):
+            if not JOB_ID.fullmatch(p.name):
+                continue
+            try:
+                items.append(self._summary(p.name, self.record(p.name)))
+            except Exception as error:
+                items.append({'project': self.claimed_project(p.name), 'job': p.name, 'status': 'corrupt',
+                              'sha': None, 'error': error.code if isinstance(error, Stop) else 'record-unreadable'})
+        return items
 
     def receipt(self, job, r):
         atomic(self.state / job / 'receipt.json', self._summary(job, r))
@@ -474,10 +491,17 @@ class Queue:
         s = self.settings
         with self.lock():
             items = self.status()
+            corrupt = [item for item in items if item['status'] == 'corrupt']
+            # Jobs of a corrupt record's claimed project are held: their order can no longer be proven.
+            held = {item['project'] for item in corrupt if item['project']}
+            items = [item for item in items if item['status'] != 'corrupt']
             for item in items:
                 self.alert(item['job'], self.record(item['job']))
+            processed = None
             for item in items:
                 job = item['job']
+                if item['project'] in held:
+                    continue
                 r = self.record(job)
                 if r['status'] not in PENDING or r['due'] > self.clock():
                     continue
@@ -499,8 +523,11 @@ class Queue:
                              alerted=False)
                     self.save(job, r)
                     self.alert(job, r)
-                return job
-        return None
+                processed = job
+                break
+            if corrupt:
+                raise Stop('record-corrupt ' + corrupt[0]['job'][:12])
+            return processed
 
     # ---- intake ---------------------------------------------------------
 
@@ -554,6 +581,8 @@ class Queue:
                     # ahead. Accept only if exactly one verified delivery explains that gap.
                     matches = []
                     for item in self.status():
+                        if item['project'] == project and item['status'] == 'corrupt':
+                            raise Stop(item['error'])  # Delivery evidence for this project is unprovable.
                         if item['project'] == project and item['status'] == 'delivered' and item['sha'] == base:
                             previous = self.record(item['job'])
                             self.validate(item['job'], previous, *self.historical_config(item['job'], previous, c))
