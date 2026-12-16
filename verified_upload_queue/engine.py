@@ -284,9 +284,39 @@ class Queue:
         return {'project': r['project'], 'job': job, 'status': r['status'],
                 'sha': r.get('candidate') or (r['base'] if r['status'] == 'nochange' else None)}
 
+    def verified_owner(self, job):
+        """Project of a corrupt record, only when provable: its frozen fields must hash to the job ID and its
+        registry_hash must equal the current registry's, so the current registry gives its true remote."""
+        try:
+            r = json.loads(read(self.state / job, 'record.json'))
+            frozen = {k: r[k] for k in ('project', 'registry_hash', 'base', 'source_head', 'hashes', 'message')}
+            if digest(encoded(frozen)) != job or r['registry_hash'] != digest(self.registry.read_bytes()):
+                return None
+        except Exception:
+            return None
+        return r['project'] if isinstance(r['project'], str) else None
+
+    def remote_of(self, project):
+        """Remote a project's jobs push to under the current registry, or None if it cannot be determined."""
+        if not isinstance(project, str):
+            return None
+        try:
+            return self.config(project)[0]['remote']
+        except Exception:
+            return None
+
     def status(self):
-        return [self._summary(p.name, self.record(p.name))
-                for p in sorted(self.state.iterdir()) if JOB_ID.fullmatch(p.name)]
+        """One unreadable record must not hide or block every other job: it is reported as 'corrupt'."""
+        items = []
+        for p in sorted(self.state.iterdir()):
+            if not JOB_ID.fullmatch(p.name):
+                continue
+            try:
+                items.append(self._summary(p.name, self.record(p.name)))
+            except Exception as error:
+                items.append({'project': self.verified_owner(p.name), 'job': p.name, 'status': 'corrupt',
+                              'sha': None, 'error': error.code if isinstance(error, Stop) else 'record-unreadable'})
+        return items
 
     def receipt(self, job, r):
         atomic(self.state / job / 'receipt.json', self._summary(job, r))
@@ -474,10 +504,19 @@ class Queue:
         s = self.settings
         with self.lock():
             items = self.status()
+            corrupt = [item for item in items if item['status'] == 'corrupt']
+            # Order per remote must hold even when a record is untrusted. A corrupt record holds every job on the
+            # remote of its provable owner (verified_owner); if the owner is not provable, it holds every job.
+            held = {self.remote_of(item['project']) for item in corrupt}
+            hold_all = None in held
+            items = [item for item in items if item['status'] != 'corrupt']
             for item in items:
                 self.alert(item['job'], self.record(item['job']))
+            processed = None
             for item in items:
                 job = item['job']
+                if corrupt and (hold_all or self.remote_of(item['project']) in held | {None}):
+                    continue
                 r = self.record(job)
                 if r['status'] not in PENDING or r['due'] > self.clock():
                     continue
@@ -499,8 +538,11 @@ class Queue:
                              alerted=False)
                     self.save(job, r)
                     self.alert(job, r)
-                return job
-        return None
+                processed = job
+                break
+            if corrupt:
+                raise Stop('record-corrupt ' + corrupt[0]['job'][:12])
+            return processed
 
     # ---- intake ---------------------------------------------------------
 
@@ -554,6 +596,8 @@ class Queue:
                     # ahead. Accept only if exactly one verified delivery explains that gap.
                     matches = []
                     for item in self.status():
+                        if item['status'] == 'corrupt' and item['project'] in (project, None):
+                            raise Stop(item['error'])  # Delivery evidence for this project is unprovable.
                         if item['project'] == project and item['status'] == 'delivered' and item['sha'] == base:
                             previous = self.record(item['job'])
                             self.validate(item['job'], previous, *self.historical_config(item['job'], previous, c))
