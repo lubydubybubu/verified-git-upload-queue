@@ -292,6 +292,15 @@ class Queue:
             return None
         return project if isinstance(project, str) else None
 
+    def remote_of(self, project):
+        """Remote a project's jobs push to under the current registry, or None if it cannot be determined."""
+        if not isinstance(project, str):
+            return None
+        try:
+            return self.config(project)[0]['remote']
+        except Exception:
+            return None
+
     def status(self):
         """One unreadable record must not hide or block every other job: it is reported as 'corrupt'."""
         items = []
@@ -492,15 +501,17 @@ class Queue:
         with self.lock():
             items = self.status()
             corrupt = [item for item in items if item['status'] == 'corrupt']
-            # Jobs of a corrupt record's claimed project are held: their order can no longer be proven.
-            held = {item['project'] for item in corrupt if item['project']}
+            # Order per remote must hold even when a record is unreadable. A corrupt record holds every job
+            # on the remote its claimed project maps to; if that cannot be determined, it holds every job.
+            held = {self.remote_of(item['project']) for item in corrupt}
+            hold_all = None in held
             items = [item for item in items if item['status'] != 'corrupt']
             for item in items:
                 self.alert(item['job'], self.record(item['job']))
             processed = None
             for item in items:
                 job = item['job']
-                if item['project'] in held:
+                if corrupt and (hold_all or self.remote_of(item['project']) in held | {None}):
                     continue
                 r = self.record(job)
                 if r['status'] not in PENDING or r['due'] > self.clock():

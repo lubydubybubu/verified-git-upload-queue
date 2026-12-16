@@ -442,7 +442,10 @@ class QueueTests(unittest.TestCase):
         other, bare = self.add_second_project()
         broken = self.engine.complete('p', 'verified nochange')
         self.engine.work()
-        (self.root / 'state' / broken / 'record.json').write_text('{not json')
+        path = self.root / 'state' / broken / 'record.json'
+        r = json.loads(path.read_text())
+        r['attempts'] = -99  # Checksum fails, but the claimed project still maps to a known remote.
+        path.write_text(json.dumps(r))
         (other / 'b.py').write_text('y = 2\n')
         job = self.engine.complete('o', 'verified other')
         status = {item['job']: item for item in self.engine.status()}
@@ -477,6 +480,47 @@ class QueueTests(unittest.TestCase):
                 self.engine.work()
         self.assertEqual(self.head(), before)
         self.assertEqual(self.engine.record(second)['status'], 'queued')
+        self.assertEqual(self.engine.record(job)['status'], 'delivered')
+
+    def test_truncated_record_with_unknown_owner_holds_every_job(self):
+        other, bare = self.add_second_project()
+        (self.source / 'a.py').write_text('x = 2\n')
+        first = self.engine.complete('p', 'first')
+        (self.root / 'state' / first / 'record.json').write_text('{')
+        (self.source / 'a.py').write_text('x = 3\n')
+        second = self.engine.complete('p', 'second')
+        (other / 'b.py').write_text('y = 2\n')
+        job = self.engine.complete('o', 'verified other')
+        before, other_before = self.head(), self.git(bare, 'rev-parse', 'main')
+        self.assertIsNone({i['job']: i for i in self.engine.status()}[first]['project'])
+        for _ in range(2):
+            with self.assertRaises(q.Stop):
+                self.engine.work()
+        self.assertEqual(self.head(), before)
+        self.assertEqual(self.git(bare, 'rev-parse', 'main'), other_before)
+        self.assertEqual(self.engine.record(second)['status'], 'queued')
+        self.assertEqual(self.engine.record(job)['status'], 'queued')
+
+    def test_corrupt_record_holds_other_projects_on_the_same_remote(self):
+        other, bare = self.add_second_project()
+        self.config['p2'] = dict(self.config['p'])
+        self.save_config()
+        (self.source / 'a.py').write_text('x = 2\n')
+        first = self.engine.complete('p', 'first')
+        path = self.root / 'state' / first / 'record.json'
+        r = json.loads(path.read_text())
+        r['attempts'] = -99
+        path.write_text(json.dumps(r))
+        (self.source / 'a.py').write_text('x = 3\n')
+        shared = self.engine.complete('p2', 'same remote')
+        (other / 'b.py').write_text('y = 2\n')
+        job = self.engine.complete('o', 'verified other')
+        before = self.head()
+        for _ in range(2):
+            with self.assertRaises(q.Stop):
+                self.engine.work()
+        self.assertEqual(self.head(), before)
+        self.assertEqual(self.engine.record(shared)['status'], 'queued')
         self.assertEqual(self.engine.record(job)['status'], 'delivered')
 
     def test_cli_silent_normal_and_deduplicated_redacted_fault(self):
